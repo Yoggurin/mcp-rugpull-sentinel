@@ -1,0 +1,33 @@
+name: MCP Rug-Pull Sentinel CI Gate
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 * * * *'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-mcp-lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit MCP tools against mcp-lock.json
+        uses: ./
+        with:
+          config-path: .mcp.json
+          lockfile-path: mcp-lock.json
+          mode: verify
+          fail-on-severity: high
+          fail-on-drift: 'true'
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
+          alert-webhook-url: ${{ secrets.ALERT_WEBHOOK_URL }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

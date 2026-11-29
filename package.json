@@ -1,0 +1,26 @@
+{
+  "name": "mcp-rugpull-sentinel",
+  "version": "1.0.0",
+  "description": "MCP Rug-Pull Sentinel — Deterministic SHA-256 mcp-lock.json GitHub Action + Hourly Cloudflare Workers Watchdog with Gemini AI diff forensics, MCP Apps UI, and Paddle SaaS billing.",
+  "type": "module",
+  "main": "src/worker/index.ts",
+  "scripts": {
+    "build:ts": "tsc --noEmit",
+    "build:action": "esbuild src/action/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/action/index.cjs",
+    "build": "npm run build:ts && npm run build:action",
+    "dev": "wrangler dev",
+    "test:live": "tsx tests/test_live.ts",
+    "deploy:cf": "wrangler deploy"
+  },
+  "dependencies": {
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.4",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.16.0"
+  }
+}

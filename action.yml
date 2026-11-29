@@ -1,0 +1,54 @@
+name: 'MCP Rug-Pull Sentinel'
+description: 'Audit MCP configs, pin SHA-256 hashes in mcp-lock.json, and block CI/PRs on MCP tool poisoning or rug-pull drift.'
+author: 'Fabrica-Antigravity-2027'
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  config-path:
+    description: 'Path to mcp_config.json or .mcp.json (auto-discovered if omitted)'
+    required: false
+    default: ''
+  lockfile-path:
+    description: 'Path to deterministic mcp-lock.json'
+    required: false
+    default: 'mcp-lock.json'
+  mode:
+    description: 'Execution mode: verify (CI/PR gate), update (generate mcp-lock.json), or scan (no lockfile)'
+    required: false
+    default: 'verify'
+  fail-on-severity:
+    description: 'Minimum finding severity that fails the workflow: low, medium, high, critical, none'
+    required: false
+    default: 'high'
+  fail-on-drift:
+    description: 'Fail CI/PR when any tool hash differs from mcp-lock.json (true/false)'
+    required: false
+    default: 'true'
+  gemini-api-key:
+    description: 'Optional Gemini API key for AI forensic diff analysis'
+    required: false
+    default: ''
+  alert-webhook-url:
+    description: 'Optional Slack, Discord, or HTTP webhook URL for immediate drift alerts'
+    required: false
+    default: ''
+
+outputs:
+  passed:
+    description: 'true if no policy violations were detected'
+  drift_detected:
+    description: 'true if any tool mutated, was added, or was removed compared to mcp-lock.json'
+  injection_detected:
+    description: 'true if prompt injection or tool poisoning indicators were found'
+  max_severity:
+    description: 'Highest severity observed (none, low, medium, high, critical)'
+  drifts_count:
+    description: 'Number of drifted tools'
+  findings_count:
+    description: 'Number of prompt injection findings'
+
+runs:
+  using: 'node20'
+  main: 'dist/action/index.cjs'

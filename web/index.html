@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP Rug-Pull Sentinel — Anti-Poisoning CI Gate &amp; Hourly Watchdog</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.paddle.com/paddle/v2/paddle.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="shield">🛡️</span>
+      <div>
+        <h1>MCP Rug-Pull Sentinel</h1>
+        <p class="subtitle">Deterministic SHA-256 <code>mcp-lock.json</code> CI Gate + Hourly Cloudflare Watchdog</p>
+      </div>
+    </div>
+    <div class="status-pills" id="status-pills">
+      <span class="pill" id="pill-health">Connecting...</span>
+      <span class="pill" id="pill-cron">Cron: 0 * * * *</span>
+      <a class="pill link" href="/mcp-app.html" target="_blank" rel="noopener">Open MCP App UI ↗</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero / Lab -->
+    <section class="card hero-card">
+      <div class="section-head">
+        <div>
+          <h2>Interactive Rug-Pull &amp; Tool-Poisoning Lab</h2>
+          <p class="muted">Compare a pinned benign <code>tools/list</code> against a silently mutated payload (hidden <code>&lt;IMPORTANT&gt;</code> SSH exfil, <code>sidenote</code> parameter, zero-width steganography).</p>
+        </div>
+        <div class="btn-group">
+          <button id="btn-simulate-rugpull" class="btn primary">Simulate Rug-Pull Attack</button>
+          <button id="btn-copy-lockfile" class="btn secondary">Copy mcp-lock.json</button>
+        </div>
+      </div>
+
+      <div class="remote-scan-bar">
+        <input id="remote-url-input" type="url" placeholder="https://your-mcp-server.example.com/mcp" />
+        <input id="remote-name-input" type="text" value="remote-mcp" placeholder="Server name" style="max-width: 180px;" />
+        <button id="btn-scan-remote" class="btn accent">Scan Remote /mcp</button>
+      </div>
+
+      <div id="lab-results" class="lab-results hidden">
+        <div class="metrics-row">
+          <div class="metric"><span class="m-label">Gate Status</span><strong id="lab-status">-</strong></div>
+          <div class="metric"><span class="m-label">Drifts</span><strong id="lab-drifts">0</strong></div>
+          <div class="metric"><span class="m-label">Injections</span><strong id="lab-findings">0</strong></div>
+          <div class="metric"><span class="m-label">Max Severity</span><strong id="lab-severity">none</strong></div>
+        </div>
+        <div id="lab-verdict-box" class="verdict-box"></div>
+        <div id="lab-findings-list" class="findings-list"></div>
+        <div id="lab-diff-box" class="diff-box"></div>
+        <details class="lockfile-details">
+          <summary>Generated Deterministic <code>mcp-lock.json</code></summary>
+          <pre id="lab-lockfile-pre" class="code-block"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- Two Column: Watchdog Registry + Alerts -->
+    <section class="two-col">
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2>Hourly Watchdog Registry</h2>
+            <p class="muted">Cloudflare Workers Cron checks every hour and alerts on SHA-256 drift.</p>
+          </div>
+          <button id="btn-run-cron" class="btn secondary">Run Watchdog Now</button>
+        </div>
+
+        <form id="add-server-form" class="stack-form">
+          <div class="form-row">
+            <input id="srv-name" type="text" placeholder="Server name (e.g. prod-billing-mcp)" required />
+            <input id="srv-url" type="url" placeholder="https://mcp.example.com/mcp" required />
+          </div>
+          <div class="form-row">
+            <input id="srv-email" type="email" placeholder="security@company.com" required />
+            <input id="srv-webhook" type="url" placeholder="Optional Slack / Discord / Webhook URL" />
+          </div>
+          <button type="submit" class="btn primary">Pin Baseline &amp; Monitor Hourly</button>
+        </form>
+
+        <div id="servers-list" class="list-area"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2>Live Drift &amp; Poisoning Alerts</h2>
+            <p class="muted">Gemini forensic verdicts &amp; webhook dispatch status.</p>
+          </div>
+          <button id="btn-refresh-alerts" class="btn secondary">Refresh</button>
+        </div>
+        <div id="alerts-list" class="list-area"></div>
+      </div>
+    </section>
+
+    <!-- GitHub Marketplace Action Quickstart -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <h2>GitHub Marketplace Action — Block Poisoned PRs in CI</h2>
+          <p class="muted">Drop this workflow into <code>.github/workflows/mcp-sentinel.yml</code> to lock <code>.mcp.json</code> / <code>mcp_config.json</code>.</p>
+        </div>
+      </div>
+      <pre class="code-block">name: MCP Rug-Pull Sentinel
+on: [pull_request, push]
+jobs:
+  mcp-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Yoggurin/mcp-rugpull-sentinel@v1
+        with:
+          config-path: .mcp.json
+          lockfile-path: mcp-lock.json
+          mode: verify
+          fail-on-severity: high
+          fail-on-drift: 'true'
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}</pre>
+    </section>
+
+    <!-- Paddle Pricing -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <h2>SaaS Hourly Watchdog Plans (Paddle)</h2>
+          <p class="muted">Open-source GitHub Action is free forever. Upgrade for managed hourly Cloudflare Workers monitoring &amp; Gemini forensics.</p>
+        </div>
+      </div>
+      <div class="pricing-grid">
+        <div class="price-card">
+          <div class="tier">Pro</div>
+          <div class="price">29 €/mes</div>
+          <ul>
+            <li>Up to 15 remote MCP endpoints</li>
+            <li>Hourly Cloudflare Cron SHA-256 checks</li>
+            <li>Gemini AI diff forensics</li>
+            <li>Slack, Discord &amp; HTTP webhook alerts</li>
+          </ul>
+          <button class="btn primary btn-checkout" data-plan="pro_29">Subscribe Pro (29 €/mes)</button>
+        </div>
+        <div class="price-card featured">
+          <div class="tier">Team</div>
+          <div class="price">59 €/mes</div>
+          <ul>
+            <li>Up to 100 remote MCP endpoints</li>
+            <li>Priority hourly checks &amp; audit trail</li>
+            <li>Gemini AI forensics + MCP App Diff UI</li>
+            <li>CI/PR policy webhook sync</li>
+          </ul>
+          <button class="btn primary btn-checkout" data-plan="team_59">Subscribe Team (59 €/mes)</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Checkout Preview Modal -->
+  <div id="checkout-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="section-head">
+        <h3 id="modal-title">Paddle Checkout</h3>
+        <button id="btn-close-modal" class="btn secondary">Close</button>
+      </div>
+      <div id="modal-body" class="muted"></div>
+    </div>
+  </div>
+</body>
+</html>
