@@ -38,6 +38,7 @@ export interface WorkerEnv {
   PADDLE_CLIENT_TOKEN?: string;
   PADDLE_API_KEY?: string;
   PADDLE_WEBHOOK_SECRET?: string;
+  HUB_FORWARD_SECRET?: string;
   PADDLE_PRICE_PRO_29?: string;
   PADDLE_PRICE_TEAM_59?: string;
   SLACK_WEBHOOK_URL?: string;

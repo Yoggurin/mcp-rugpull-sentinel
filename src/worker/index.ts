@@ -3,9 +3,17 @@ import { buildLockfile, compareAgainstLockfile } from '../core/diff.js';
 import { analyzeDriftWithGemini } from '../core/gemini-analyzer.js';
 import { fetchRemoteMcpTools } from '../core/mcp-client.js';
 import type { McpLockfile, McpToolDefinition, MonitoredServer } from '../core/types.js';
+import {
+  authorizeSentinelWebhook,
+  claimSentinelApiKey,
+  extractClientApiKey,
+  getSentinelBillingKv,
+  processSentinelPaddleWebhook,
+  validateSentinelApiKey,
+} from './kv-billing.js';
 import { buildMcpAppHtml } from './mcp-app-ui.js';
 import { handleMcpRequest } from './mcp-server.js';
-import { handlePaddleWebhook, PADDLE_PLANS, resolvePaddleEnvironment } from './paddle.js';
+import { PADDLE_PLANS, resolvePaddleEnvironment } from './paddle.js';
 import { createStore, MemorySentinelStore, type SentinelStore, type WorkerEnv } from './store.js';
 import { checkMonitoredServer, runHourlyWatchdog } from './watchdog.js';
 
@@ -37,7 +45,7 @@ function corsHeaders(): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, Paddle-Signature',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, Paddle-Signature, X-API-Key, X-Hub-Forward-Secret',
   };
 }
 
@@ -61,6 +69,7 @@ export async function handleWorkerFetch(
   const url = new URL(request.url);
   const path = url.pathname;
   const store = overrideStore ?? createStore(env, sharedMemoryStore);
+  const billingKv = getSentinelBillingKv(env.SENTINEL_KV);
 
   try {
     if (path === '/health') {
@@ -78,6 +87,8 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/mcp') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       return withCors(await handleMcpRequest(request, env));
     }
 
@@ -104,18 +115,50 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/api/webhooks/paddle' && request.method === 'POST') {
-      return withCors(await handlePaddleWebhook(request, env, store));
+      const rawBody = await request.text();
+      const whAuth = await authorizeSentinelWebhook(rawBody, request, env);
+      if (!whAuth.ok) {
+        return withCors(Response.json({ ok: false, error: whAuth.reason }, { status: whAuth.status }));
+      }
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return withCors(Response.json({ ok: false, error: 'Invalid JSON webhook payload' }, { status: 400 }));
+      }
+      const res = await processSentinelPaddleWebhook(event, billingKv, env as unknown as Record<string, string | undefined>);
+      return withCors(Response.json({ received: true, ok: true, ...res }));
+    }
+
+    if ((path === '/api/claim-key' || path === '/api/billing/claim-key') && request.method === 'GET') {
+      const transactionId = url.searchParams.get('transaction_id') || url.searchParams.get('transactionId') || undefined;
+      const claimToken = url.searchParams.get('claim_token') || url.searchParams.get('claimToken') || undefined;
+      const claimed = await claimSentinelApiKey(billingKv, { transactionId, claimToken });
+      return withCors(Response.json(claimed, { status: claimed.ok ? 200 : claimed.status }));
     }
 
     if (path === '/api/servers' && request.method === 'GET') {
-      const servers = await store.listServers();
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
+      const servers = (await store.listServers()).filter((s) => s.ownerEmail === auth.tenantOwner);
       return withCors(Response.json({ ok: true, servers }));
     }
 
     if (path === '/api/servers' && request.method === 'POST') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const parsed = CreateServerSchema.safeParse(await request.json());
       if (!parsed.success) {
         return withCors(Response.json({ ok: false, error: parsed.error.flatten() }, { status: 400 }));
+      }
+      const owned = (await store.listServers()).filter((s) => s.ownerEmail === auth.tenantOwner);
+      if (auth.record.maxServers !== null && owned.length >= auth.record.maxServers) {
+        return withCors(
+          Response.json(
+            { ok: false, error: `Plan limit reached (${owned.length}/${auth.record.maxServers} servers). Upgrade to Team.` },
+            { status: 429 }
+          )
+        );
       }
       const now = new Date().toISOString();
       const server: MonitoredServer = {
@@ -123,8 +166,8 @@ export async function handleWorkerFetch(
         name: parsed.data.name,
         url: parsed.data.url,
         headersJson: parsed.data.headers ? JSON.stringify(parsed.data.headers) : undefined,
-        ownerEmail: parsed.data.ownerEmail,
-        planTier: parsed.data.planTier,
+        ownerEmail: auth.tenantOwner,
+        planTier: auth.record.planId,
         webhookUrl: parsed.data.webhookUrl || undefined,
         enabled: true,
         lastStatus: 'pending',
@@ -138,30 +181,56 @@ export async function handleWorkerFetch(
 
     const checkMatch = /^\/api\/servers\/([^/]+)\/check$/.exec(path);
     if (checkMatch && request.method === 'POST') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const server = await store.getServer(checkMatch[1]);
-      if (!server) return withCors(Response.json({ ok: false, error: 'Server not found' }, { status: 404 }));
+      if (!server || server.ownerEmail !== auth.tenantOwner) {
+        return withCors(Response.json({ ok: false, error: 'Server not found' }, { status: 404 }));
+      }
       const check = await checkMonitoredServer(server, store, env);
       return withCors(Response.json({ ok: true, check }));
     }
 
     const delMatch = /^\/api\/servers\/([^/]+)$/.exec(path);
     if (delMatch && request.method === 'DELETE') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
+      const server = await store.getServer(delMatch[1]);
+      if (!server || server.ownerEmail !== auth.tenantOwner) {
+        return withCors(Response.json({ ok: false, error: 'Server not found' }, { status: 404 }));
+      }
       const deleted = await store.deleteServer(delMatch[1]);
       return withCors(Response.json({ ok: deleted }, { status: deleted ? 200 : 404 }));
     }
 
     if (path === '/api/alerts' && request.method === 'GET') {
-      const alerts = await store.listAlerts(50);
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
+      const ownedIds = new Set(
+        (await store.listServers()).filter((s) => s.ownerEmail === auth.tenantOwner).map((s) => s.id)
+      );
+      const alerts = (await store.listAlerts(200)).filter((a) => ownedIds.has(a.serverId)).slice(0, 50);
       return withCors(Response.json({ ok: true, alerts }));
     }
 
     const ackMatch = /^\/api\/alerts\/([^/]+)\/ack$/.exec(path);
     if (ackMatch && request.method === 'POST') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
+      const ownedIds = new Set(
+        (await store.listServers()).filter((s) => s.ownerEmail === auth.tenantOwner).map((s) => s.id)
+      );
+      const target = (await store.listAlerts(200)).find((a) => a.id === ackMatch[1]);
+      if (!target || !ownedIds.has(target.serverId)) {
+        return withCors(Response.json({ ok: false, error: 'Alert not found' }, { status: 404 }));
+      }
       const ok = await store.acknowledgeAlert(ackMatch[1]);
       return withCors(Response.json({ ok }, { status: ok ? 200 : 404 }));
     }
 
     if (path === '/api/audit/inline' && request.method === 'POST') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const parsed = InlineAuditSchema.safeParse(await request.json());
       if (!parsed.success) {
         return withCors(Response.json({ ok: false, error: parsed.error.flatten() }, { status: 400 }));
@@ -188,6 +257,8 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/api/audit/remote' && request.method === 'POST') {
+      const auth = await validateSentinelApiKey(extractClientApiKey(request, url), billingKv);
+      if (!auth.ok) return withCors(Response.json({ ok: false, error: auth.error }, { status: auth.status }));
       const parsed = RemoteAuditSchema.safeParse(await request.json());
       if (!parsed.success) {
         return withCors(Response.json({ ok: false, error: parsed.error.flatten() }, { status: 400 }));
@@ -207,11 +278,12 @@ export async function handleWorkerFetch(
     }
 
     if (path === '/api/cron/trigger' && request.method === 'POST') {
-      if (env.CRON_SECRET) {
-        const auth = request.headers.get('Authorization');
-        if (auth !== `Bearer ${env.CRON_SECRET}`) {
-          return withCors(Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 }));
-        }
+      if (!env.CRON_SECRET) {
+        return withCors(Response.json({ ok: false, error: 'CRON_SECRET not configured' }, { status: 503 }));
+      }
+      const auth = request.headers.get('Authorization');
+      if (auth !== `Bearer ${env.CRON_SECRET}`) {
+        return withCors(Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 }));
       }
       const summary = await runHourlyWatchdog(store, env);
       return withCors(Response.json({ ok: true, ...summary }));
