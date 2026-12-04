@@ -21,6 +21,29 @@ Protects AI agents (Claude, Cursor, VS Code, Antigravity, Windsurf) from delayed
     gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
 ```
 
+### Inputs
+
+| Input | Description | Required | Default |
+| :--- | :--- | :---: | :--- |
+| `config-path` | Path to `mcp_config.json` or `.mcp.json` (auto-discovered if omitted) | `false` | `''` |
+| `lockfile-path` | Path to deterministic `mcp-lock.json` | `false` | `mcp-lock.json` |
+| `mode` | Execution mode: `verify` (CI/PR gate), `update` (generate `mcp-lock.json`), or `scan` (no lockfile) | `false` | `verify` |
+| `fail-on-severity` | Minimum finding severity that fails the workflow: `low`, `medium`, `high`, `critical`, `none` | `false` | `high` |
+| `fail-on-drift` | Fail CI/PR when any tool hash differs from `mcp-lock.json` (`true`/`false`) | `false` | `'true'` |
+| `gemini-api-key` | Optional Gemini API key for AI forensic diff analysis | `false` | `''` |
+| `alert-webhook-url` | Optional Slack, Discord, or HTTP webhook URL for immediate drift alerts | `false` | `''` |
+
+### Outputs
+
+| Output | Description |
+| :--- | :--- |
+| `passed` | `true` if no policy violations were detected |
+| `drift_detected` | `true` if any tool mutated, was added, or was removed compared to `mcp-lock.json` |
+| `injection_detected` | `true` if prompt injection or tool poisoning indicators were found |
+| `max_severity` | Highest severity observed (`none`, `low`, `medium`, `high`, `critical`) |
+| `drifts_count` | Number of drifted tools |
+| `findings_count` | Number of prompt injection findings |
+
 Generate or update `mcp-lock.json` locally:
 
 ```bash
